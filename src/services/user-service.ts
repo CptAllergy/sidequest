@@ -23,7 +23,7 @@ export const createAccount = async (
 };
 
 export const getAccount = async (accessToken: string): Promise<Account> => {
-  const res = await fetch(`${import.meta.env.VITE_API_URL}/api/v1/me`, {
+  const res = await fetch(`${import.meta.env.VITE_API_URL}/api/v1/users/me`, {
     headers: {
       "Content-Type": "application/json",
       Authorization: accessToken ? `Bearer ${accessToken}` : "",

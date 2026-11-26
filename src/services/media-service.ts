@@ -26,6 +26,7 @@ export const createPresignedUploadUrl = async (
   return res.json();
 };
 
+// TODO is it fine to just have url as param here ? are there any security concerns ? Should I validate it matches our storage?
 export const uploadImage = async (
   url: string,
   file: File,

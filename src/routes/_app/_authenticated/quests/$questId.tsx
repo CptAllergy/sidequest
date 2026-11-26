@@ -1,11 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CircleIcon, ClockIcon, EllipsisVerticalIcon } from "lucide-react";
+import {
+  CircleIcon,
+  ClockIcon,
+  EllipsisVerticalIcon,
+  ImageUpIcon,
+} from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { z } from "zod";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import { useMemo } from "react";
+import { useDropzone } from "react-dropzone";
 import type { SubmitHandler } from "react-hook-form";
 import type {
   EntryImageContentResponse,
@@ -27,12 +33,23 @@ import {
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs.tsx";
-import { Field, FieldError, FieldGroup } from "@/components/ui/field.tsx";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui/tabs.tsx";
+import {
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldSeparator,
+} from "@/components/ui/field.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
 import { useCreateQuestEntry } from "@/hooks/quests/use-create-quest-entry.ts";
 import { useQuestEntries } from "@/hooks/quests/use-quest-entries.ts";
+import { useImageUpload } from "@/hooks/media/use-image-upload.ts";
 
 // TODO consider using loaders for this
 export const Route = createFileRoute("/_app/_authenticated/quests/$questId")({
@@ -130,10 +147,42 @@ const QuestBanner = ({ quest }: { quest: QuestResponse }) => {
   );
 };
 
+const MAX_SIZE = 5 * 1024 * 1024; // 5MB TODO sync with backend and move it to some shared place in the frontend, create quest a similar constant
+
+// TODO this needs to be divided up so much
 const NewEntry = ({ questId }: { questId: string }) => {
   const { mutate } = useCreateQuestEntry();
+  const imageUpload = useImageUpload();
+  const imageId = imageUpload.data ?? null;
+
+  // TODO improve the experience of uploading images, with previews, loading states, and error handling
+  // TODO rename this
+  const {
+    acceptedFiles: renameThis,
+    getRootProps,
+    getInputProps,
+  } = useDropzone({
+    multiple: false,
+    // accept: { "image/jpeg": [], "image/png": [] },
+    maxSize: MAX_SIZE,
+    onDrop: (acceptedFiles, fileRejections) => {
+      if (fileRejections.length > 0) {
+        // TODO handle file rejection
+        return;
+      }
+      const selectedFile = acceptedFiles[0];
+      imageUpload.mutate(selectedFile);
+    },
+  });
+
+  const files = renameThis.map((file) => (
+    <li key={file.path}>
+      {file.path} - {file.size} bytes
+    </li>
+  ));
+
   // TODO check on these constraints
-  const formSchema = z.object({
+  const formSchemaText = z.object({
     title: z
       .string()
       .min(1, "Title must be at least 1 character.")
@@ -143,15 +192,17 @@ const NewEntry = ({ questId }: { questId: string }) => {
       .max(100, "Description name must be at most 100 characters."),
   });
 
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
+  const formText = useForm<z.infer<typeof formSchemaText>>({
+    resolver: zodResolver(formSchemaText),
     defaultValues: {
       title: "",
       description: "",
     },
   });
 
-  const onSubmit: SubmitHandler<z.infer<typeof formSchema>> = (data) => {
+  const onSubmitText: SubmitHandler<z.infer<typeof formSchemaText>> = (
+    data,
+  ) => {
     mutate(
       {
         createQuestEntryDto: {
@@ -172,6 +223,54 @@ const NewEntry = ({ questId }: { questId: string }) => {
     );
   };
 
+  // TODO check on these constraints
+  const formSchemaImage = z.object({
+    title: z
+      .string()
+      .min(1, "Title must be at least 1 character.")
+      .max(32, "Title must be at most 32 characters."),
+    description: z
+      .string()
+      .max(100, "Description name must be at most 100 characters."),
+  });
+
+  const formImage = useForm<z.infer<typeof formSchemaImage>>({
+    resolver: zodResolver(formSchemaText),
+    defaultValues: {
+      title: "",
+      description: "",
+    },
+  });
+
+  const onSubmitImage: SubmitHandler<z.infer<typeof formSchemaText>> = (
+    data,
+  ) => {
+    if (!imageId) {
+      // TODO MUST have image, show some error
+      return;
+    }
+
+    mutate(
+      {
+        createQuestEntryDto: {
+          type: "IMAGE",
+          content: { ...data, imageKey: imageId },
+        },
+        questId,
+      },
+      {
+        onSuccess: () => {
+          toast.success("Entry has been created.");
+          // TODO update screen some animation or something when loading the new entry (maybe fade in or scroll)
+        },
+        onError: () => {
+          toast.error("Failed to create quest entry.");
+        },
+      },
+    );
+  };
+
+  // TODO check if all form ids are proper
   return (
     <section className="w-full max-w-5xl">
       <div className="mx-auto space-y-4 px-4 text-left sm:px-6 lg:px-8">
@@ -183,66 +282,156 @@ const NewEntry = ({ questId }: { questId: string }) => {
               <TabsTrigger value="image">Image</TabsTrigger>
               <TabsTrigger value="url">Link</TabsTrigger>
             </TabsList>
+            <TabsContent value={"text"}>
+              <Card className="w-full rounded-tl-none border-2 border-dashed bg-transparent">
+                <form
+                  id="form-new-entry-text"
+                  onSubmit={formText.handleSubmit(onSubmitText)}
+                >
+                  <CardContent className="">
+                    <FieldGroup>
+                      <Controller
+                        name="title"
+                        control={formText.control}
+                        render={({ field, fieldState }) => (
+                          <Field data-invalid={fieldState.invalid}>
+                            <Input
+                              {...field}
+                              id="form-new-entry-text-title"
+                              placeholder="Title this entry..."
+                              aria-invalid={fieldState.invalid}
+                              required
+                            />
+                            {fieldState.invalid && (
+                              <FieldError errors={[fieldState.error]} />
+                            )}
+                          </Field>
+                        )}
+                      />
+                      <Controller
+                        name="description"
+                        control={formText.control}
+                        render={({ field, fieldState }) => (
+                          <Field data-invalid={fieldState.invalid}>
+                            <Textarea
+                              {...field}
+                              id="form-new-entry-text-description"
+                              placeholder="Record the day's event..."
+                              rows={6}
+                              className="min-h-24 resize-none"
+                              aria-invalid={fieldState.invalid}
+                            />
+                            {fieldState.invalid && (
+                              <FieldError errors={[fieldState.error]} />
+                            )}
+                          </Field>
+                        )}
+                      />
+                    </FieldGroup>
+                  </CardContent>
+                  <div className="my-6 px-8">
+                    <Separator />
+                  </div>
+                  <CardFooter className="justify-end">
+                    <Button
+                      variant="default"
+                      size="sm"
+                      className=""
+                      type="submit"
+                      form="form-new-entry-text"
+                    >
+                      Inscribe Entry
+                    </Button>
+                  </CardFooter>
+                </form>
+              </Card>
+            </TabsContent>
 
-            <Card className="w-full rounded-tl-none border-2 border-dashed bg-transparent">
-              <form id="form-new-entry" onSubmit={form.handleSubmit(onSubmit)}>
-                <CardContent className="">
-                  <FieldGroup>
-                    <Controller
-                      name="title"
-                      control={form.control}
-                      render={({ field, fieldState }) => (
-                        <Field data-invalid={fieldState.invalid}>
-                          <Input
-                            {...field}
-                            id="form-new-entry-title"
-                            placeholder="Title this entry..."
-                            aria-invalid={fieldState.invalid}
-                            required
-                          />
-                          {fieldState.invalid && (
-                            <FieldError errors={[fieldState.error]} />
-                          )}
-                        </Field>
-                      )}
-                    />
-                    <Controller
-                      name="description"
-                      control={form.control}
-                      render={({ field, fieldState }) => (
-                        <Field data-invalid={fieldState.invalid}>
-                          <Textarea
-                            {...field}
-                            id="form-new-entry-description"
-                            placeholder="Record the day's event..."
-                            rows={6}
-                            className="min-h-24 resize-none"
-                            aria-invalid={fieldState.invalid}
-                          />
-                          {fieldState.invalid && (
-                            <FieldError errors={[fieldState.error]} />
-                          )}
-                        </Field>
-                      )}
-                    />
-                  </FieldGroup>
-                </CardContent>
-                <div className="my-6 px-8">
-                  <Separator />
-                </div>
-                <CardFooter className="justify-end">
-                  <Button
-                    variant="default"
-                    size="sm"
-                    className=""
-                    type="submit"
-                    form="form-new-entry"
-                  >
-                    Inscribe Entry
-                  </Button>
-                </CardFooter>
-              </form>
-            </Card>
+            {/* TODO gotta divide all this up into smaller components properly*/}
+            <TabsContent value={"image"}>
+              <Card className="w-full rounded-tl-none border-2 border-dashed bg-transparent">
+                <form
+                  id="form-new-entry-image"
+                  onSubmit={formImage.handleSubmit(onSubmitImage)}
+                >
+                  <CardContent className="">
+                    <FieldGroup>
+                      <Controller
+                        name="title"
+                        control={formImage.control}
+                        render={({ field, fieldState }) => (
+                          <Field data-invalid={fieldState.invalid}>
+                            <Input
+                              {...field}
+                              id="form-new-entry-image-title"
+                              placeholder="Title this image..."
+                              aria-invalid={fieldState.invalid}
+                              required
+                            />
+                            {fieldState.invalid && (
+                              <FieldError errors={[fieldState.error]} />
+                            )}
+                          </Field>
+                        )}
+                      />
+                      <FieldSeparator />
+                      <section className="container rounded-xl border-2 border-dashed">
+                        <div
+                          {...getRootProps({ className: "dropzone" })}
+                          className="cursor-pointer p-8"
+                        >
+                          <input {...getInputProps()} />
+                          <div className="flex flex-col items-center justify-center gap-2">
+                            <ImageUpIcon />
+                            <p className="text-sm">
+                              Drag or click to select image
+                            </p>
+                          </div>
+                        </div>
+                      </section>
+                      <aside>
+                        <h4>Files</h4>
+                        <ul>{files}</ul>
+                      </aside>
+                      <FieldSeparator />
+                      <Controller
+                        name="description"
+                        control={formImage.control}
+                        render={({ field, fieldState }) => (
+                          <Field data-invalid={fieldState.invalid}>
+                            <Textarea
+                              {...field}
+                              id="form-new-entry-image-description"
+                              placeholder="Describe this image..."
+                              rows={6}
+                              className="min-h-24 resize-none"
+                              aria-invalid={fieldState.invalid}
+                            />
+                            {fieldState.invalid && (
+                              <FieldError errors={[fieldState.error]} />
+                            )}
+                          </Field>
+                        )}
+                      />
+                    </FieldGroup>
+                  </CardContent>
+                  <div className="my-6 px-8">
+                    <Separator />
+                  </div>
+                  <CardFooter className="justify-end">
+                    <Button
+                      variant="default"
+                      size="sm"
+                      className=""
+                      type="submit"
+                      form="form-new-entry-image"
+                    >
+                      Inscribe Entry
+                    </Button>
+                  </CardFooter>
+                </form>
+              </Card>
+            </TabsContent>
           </Tabs>
         </div>
       </div>
@@ -376,11 +565,13 @@ const QuestEntryImage = ({
 }) => {
   return (
     <>
+      <p className="text-2xl">{content.title}</p>
       <img
         src={content.imageUrl}
         alt="User picture"
-        className="aspect-3/1 w-full object-cover object-center"
+        className="w-full object-cover object-center"
       />
+      <p className="text-muted-foreground">{content.description}</p>
     </>
   );
 };
